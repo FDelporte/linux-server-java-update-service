@@ -1,0 +1,10 @@
+[Unit]
+Description=Update Zulu JRE and restart dependent services
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Path is replaced by install.sh
+ExecStart=@SCRIPT@
+Environment=JAVA_UPDATER_CONFIG=@CONFIG@
