@@ -12,32 +12,85 @@ Requires: `bash`, `curl`, `python3`, `tar`, `flock`, `sha256sum`, systemd. Archi
 
 ## Before you install: check how Java runs today
 
-The updater only helps if your app starts Java through the `current` symlink. Check first:
+The updater only helps if your app starts Java through the `current` symlink. Spend five minutes answering these questions first; the answers are the values you need in the next steps. Each step shows what to run, what you should see, and what to write down.
+
+### 1. Is the app running, and which Java binary does it use?
 
 ```bash
-# 1. Which Java is on the PATH, and where does it really live?
-which java && readlink -f "$(which java)" && java -version
-
-# 2. Which Java is the running app actually using? (the PATH one may differ)
 ps -eo pid,user,args | grep '[j]ava'
-readlink -f /proc/<PID>/exe
-
-# 3. How is the app started? Find the unit and its ExecStart / Environment
-systemctl list-units --type=service | grep -i <app>          # use --user on rootless hosts
-systemctl cat <app>.service                                  # look for ExecStart=, JAVA_HOME=
 ```
 
-Note down:
+Example output:
 
-- **Service name**: goes into `RESTART_SERVICES`.
-- **System or user unit**: decides `system` vs `user` install and `SYSTEMCTL_MODE`.
-- **How Java is referenced**: absolute path, `JAVA_HOME`, or plain `java` from the PATH. Change it to `$INSTALL_DIR/current/bin/java` (or set `JAVA_HOME=$INSTALL_DIR/current`) and restart the app once.
-- **Existing Java installs** (apt, SDKMAN, manual): the updater doesn't touch them. Leave them or remove them after confirming the app runs on the new path.
+```
+548 root  /home/ft/.sdkman/candidates/java/current/bin/java -Dspring.profiles.active=production -jar app.jar
+```
+
+Read it as: `pid  user  full command`.
+
+- **User column**: `root` means a system-level service, so use `sudo ./install.sh system`. Your own user on a host without root means `./install.sh user`.
+- **Path to `java`**: a full path (as above) is easy to change. A bare `java` means the PATH decides, so go to step 2.
+- **Nothing printed?** The app isn't running, or it isn't a Java process. Start it first.
+
+> Write down: **the user** and **the current java path**.
+
+### 2. Which Java is on the PATH, and what version?
+
+```bash
+readlink -f "$(which java)"; java -version
+```
+
+Example output:
+
+```
+/home/ft/.sdkman/candidates/java/25.0.2-zulu/bin/java
+openjdk version "25.0.2" ... OpenJDK Runtime Environment Zulu25.32+17-CA ...
+```
+
+This can differ from step 1: the PATH Java is what *you* get in a shell, step 1 is what the *app* uses. Only step 1 matters for the updater, but the PATH tells you where Java was installed from (`/usr/lib/jvm` = apt, `.sdkman` = SDKMAN, `/opt` = manual).
+
+> Write down: **the major version** (e.g. 25) for `JAVA_VERSION`, and **where it came from**, so you can remove it later.
+
+### 3. How is the app started? Find the service
+
+```bash
+systemctl list-units --type=service | grep -i <part-of-app-name>     # add --user on hosts without root
+systemctl cat <name>.service
+```
+
+You should see a unit with an `ExecStart=` line. Two cases:
+
+- `ExecStart` calls `java` directly: this is the line you will change.
+- `ExecStart` calls a **wrapper script** (e.g. `start.sh`): open it with `cat`. The Java path is in there, possibly via `JAVA_HOME` or a sourced file such as `sdkman-init.sh`.
+
+Also look for `User=` (none means root), `Environment=JAVA_HOME=...`, and `Restart=` (`always` or `on-failure` means a plain `systemctl restart` is safe).
+
+> Write down: **the exact service name** (for `RESTART_SERVICES`), **the file that contains the Java path** (unit or script), and whether it is a **system or user** unit.
+
+### 4. Check the platform
+
+```bash
+uname -m; getconf GNU_LIBC_VERSION
+```
+
+You should see `x86_64`, `aarch64` or `armv7l`, and `glibc 2.xx`. The updater supports those three architectures and the Azul **glibc** builds. If you see `musl` (Alpine) it will not work as is.
+
+### Checklist before moving on
+
+| You need | Used for |
+|---|---|
+| Service name | `RESTART_SERVICES` |
+| System or user | `install.sh system` or `user`, `SYSTEMCTL_MODE` |
+| Java major version | `JAVA_VERSION` |
+| File + line with the Java path | the one edit you make to use `$INSTALL_DIR/current/bin/java` |
+| Old Java location | optional cleanup after everything works |
+
+Don't change anything yet. Install the updater first, let it download Java, and only then edit the path and restart the app once (see below).
 
 ## Install
 
 ```bash
-git clone <this repo> && cd linux-server-java-update-service
+git clone https://github.com/FDelporte/linux-server-java-update-service && cd linux-server-java-update-service
 sudo ./install.sh system    # root-managed server (e.g. Raspberry Pi)
 ./install.sh user           # shared hosting without root (e.g. Uberspace)
 ```
@@ -49,7 +102,14 @@ sudo systemctl start java-updater.service && journalctl -u java-updater -n 20   
 systemctl --user start java-updater.service && journalctl --user -u java-updater -n 20   # user
 ```
 
-Make your app use `$INSTALL_DIR/current/bin/java` (e.g. `ExecStart=/opt/java/current/bin/java -jar ...`), so a symlink switch + restart is all it takes.
+### Switch your app to the managed Java
+
+1. Leave `RESTART_SERVICES` empty in the config for the first run, so it only downloads Java.
+2. After the test run, confirm the new Java exists: `<INSTALL_DIR>/current/bin/java -version`.
+3. Edit the file you noted in the checklist (unit or wrapper script) so it uses `<INSTALL_DIR>/current/bin/java` (e.g. `/opt/java/current/bin/java -jar ...`), then restart the app by hand once.
+4. Confirm with `ps -eo pid,user,args | grep '[j]ava'` that the process uses the new path.
+5. Fill in `RESTART_SERVICES` with the service name. From now on a new build means: symlink switch, then restart.
+6. Remove the old Java (apt, SDKMAN, manual) only after the app has run fine on the new path for a while.
 
 ## Configuration
 
