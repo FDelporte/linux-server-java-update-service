@@ -84,6 +84,7 @@ done
 
 # --- Prune old builds, keep the newest KEEP_VERSIONS (never the current one) ---
 mapfile -t old < <(find "$INSTALL_DIR" -maxdepth 1 -type d -name 'zulu*' ! -path "$target" -printf '%T@ %p\n' | sort -rn | awk '{print $2}' | tail -n +"$KEEP_VERSIONS")
-for d in "${old[@]}"; do [[ -n "$d" ]] && { log "Removing old build $d"; rm -rf "$d"; }; done
+# the ${..+..} form keeps bash < 4.4 (CentOS 7) happy with an empty array under set -u
+for d in ${old[@]+"${old[@]}"}; do [[ -n "$d" ]] && { log "Removing old build $d"; rm -rf "$d"; }; done
 
 exit $rc
