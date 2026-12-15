@@ -9,9 +9,9 @@ CONFIG="${JAVA_UPDATER_CONFIG:-$HOME/.config/java-updater/java-updater.conf}"
 
 JAVA_VERSION="${JAVA_VERSION:?Set JAVA_VERSION (e.g. 25) in $CONFIG}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/java}"          # contains versioned dirs + "current" symlink
-RESTART_SERVICES="${RESTART_SERVICES:-}"          # space separated systemd unit names
-SYSTEMCTL_MODE="${SYSTEMCTL_MODE:-system}"        # system (Pi, needs root/sudo) | user (Uberspace)
-SYSTEMCTL_PREFIX="${SYSTEMCTL_PREFIX:-}"          # e.g. "sudo" if not running as root in system mode
+RESTART_SERVICES="${RESTART_SERVICES:-}"          # space separated service names
+SERVICE_MANAGER="${SERVICE_MANAGER:-systemd}"     # systemd | systemd-user | supervisord
+SYSTEMCTL_PREFIX="${SYSTEMCTL_PREFIX:-}"          # e.g. "sudo" if not running as root with systemd
 PACKAGE_TYPE="${PACKAGE_TYPE:-jre}"               # jre | jdk
 KEEP_VERSIONS="${KEEP_VERSIONS:-2}"               # old builds kept for rollback
 API_URL="https://api.azul.com/metadata/v1/zulu/packages/"
@@ -71,10 +71,15 @@ log "Installed $dirname (was: ${current:-none})"
 
 # --- Restart dependent services ---
 rc=0
-ctl="systemctl"; [[ "$SYSTEMCTL_MODE" == "user" ]] && ctl="systemctl --user"
 for svc in $RESTART_SERVICES; do
-  log "Restarting $svc"
-  $SYSTEMCTL_PREFIX $ctl restart "$svc" || { log "FAILED to restart $svc"; rc=1; }
+  log "Restarting $svc ($SERVICE_MANAGER)"
+  case "$SERVICE_MANAGER" in
+    systemd)      $SYSTEMCTL_PREFIX systemctl restart "$svc" || rc=1 ;;
+    systemd-user) systemctl --user restart "$svc" || rc=1 ;;
+    supervisord)  supervisorctl restart "$svc" || rc=1 ;;
+    *) log "Unknown SERVICE_MANAGER '$SERVICE_MANAGER'"; rc=1 ;;
+  esac
+  [[ $rc -ne 0 ]] && log "FAILED to restart $svc"
 done
 
 # --- Prune old builds, keep the newest KEEP_VERSIONS (never the current one) ---

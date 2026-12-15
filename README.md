@@ -28,7 +28,7 @@ Example output:
 
 Read it as: `pid  user  full command`.
 
-- **User column**: `root` means a system-level service, so use `sudo ./install.sh system`. Your own user on a host without root means `./install.sh user`.
+- **User column**: `root` means a system-level service, so use `sudo ./install.sh system`. Your own user on a host without root means `./install.sh user` (systemd available: `systemctl --user` works) or `./install.sh cron` (no systemd, e.g. Uberspace 7 with supervisord).
 - **Path to `java`**: a full path (as above) is easy to change. A bare `java` means the PATH decides, so go to step 2.
 - **Nothing printed?** The app isn't running, or it isn't a Java process. Start it first.
 
@@ -80,7 +80,7 @@ You should see `x86_64`, `aarch64` or `armv7l`, and `glibc 2.xx`. The updater su
 | You need | Used for |
 |---|---|
 | Service name | `RESTART_SERVICES` |
-| System or user | `install.sh system` or `user`, `SYSTEMCTL_MODE` |
+| System or user | `install.sh system`, `user` or `cron`, `SERVICE_MANAGER` |
 | Java major version | `JAVA_VERSION` |
 | File + line with the Java path | the one edit you make to use `$INSTALL_DIR/current/bin/java` |
 | Old Java location | optional cleanup after everything works |
@@ -92,7 +92,8 @@ Don't change anything yet. Install the updater first, let it download Java, and 
 ```bash
 git clone https://github.com/FDelporte/linux-server-java-update-service && cd linux-server-java-update-service
 sudo ./install.sh system    # root-managed server (e.g. Raspberry Pi)
-./install.sh user           # shared hosting without root (e.g. Uberspace)
+./install.sh user           # no root, systemd available (`systemctl --user` works)
+./install.sh cron           # no root, no systemd: cron + supervisord (e.g. Uberspace 7)
 ```
 
 Then edit the config (`/etc/java-updater.conf` or `~/.config/java-updater/java-updater.conf`; see `examples/`) and test:
@@ -100,6 +101,7 @@ Then edit the config (`/etc/java-updater.conf` or `~/.config/java-updater/java-u
 ```bash
 sudo systemctl start java-updater.service && journalctl -u java-updater -n 20     # system
 systemctl --user start java-updater.service && journalctl --user -u java-updater -n 20   # user
+JAVA_UPDATER_CONFIG=~/.config/java-updater/java-updater.conf ~/bin/java-updater.sh        # cron
 ```
 
 ### Switch your app to the managed Java
@@ -119,13 +121,13 @@ systemctl --user start java-updater.service && journalctl --user -u java-updater
 | `PACKAGE_TYPE` | `jre` | `jre` or `jdk` |
 | `INSTALL_DIR` | `$HOME/java` | Where builds and `current` live |
 | `RESTART_SERVICES` | empty | systemd units to restart after an update |
-| `SYSTEMCTL_MODE` | `system` | `system` or `user` |
+| `SERVICE_MANAGER` | `systemd` | `systemd`, `systemd-user` or `supervisord` |
 | `SYSTEMCTL_PREFIX` | empty | e.g. `sudo` |
 | `KEEP_VERSIONS` | `2` | Builds kept for rollback |
 
-Change the schedule in `systemd/java-updater.timer` (`OnCalendar`).
+Change the schedule in `systemd/java-updater.timer` (`OnCalendar`), or in `crontab -e` for cron installs.
 
 ## Examples
 
 - `examples/raspberry-pi.conf`: Raspberry Pi running a Java web API, system-level systemd.
-- `examples/uberspace.conf`: Uberspace account, `systemctl --user` services.
+- `examples/uberspace.conf`: Uberspace 7 account: supervisord services, cron job.
