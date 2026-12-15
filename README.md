@@ -5,10 +5,27 @@ Keeps a Java runtime on a Linux server up to date, automatically.
 - Asks the [Azul Metadata API](https://api.azul.com/metadata/v1/docs/swagger) for the latest GA build of one Java major version (Zulu JRE or JDK, glibc).
 - Verifies the SHA-256, unpacks into a versioned folder, atomically repoints `current`.
 - Restarts your service(s) **only** when a new build was installed.
-- Runs as a systemd timer (daily, randomized). Works as a system unit (root) or user unit (no root).
+- Runs once a day: as a systemd timer (system unit with root, or user unit without), or from cron on hosts without systemd (restarting services through supervisord).
 - Keeps the last N builds so you can roll back by repointing the symlink.
 
-Requires: `bash`, `curl`, `python3`, `tar`, `flock`, `sha256sum`, systemd. Architectures: x64, aarch64, aarch32hf.
+Requires: `bash` (4.2 or newer), `curl`, `python3`, `tar`, `flock`, `sha256sum`, and either systemd or cron. Architectures: x64, aarch64, aarch32hf.
+
+## How it works
+
+Every run does the same eight steps:
+
+1. Detect the CPU architecture (`uname -m`).
+2. Ask the Azul Metadata API for the latest GA Zulu build of `JAVA_VERSION` (glibc, no CRaC, no JavaFX) and read the SHA-256 from the same response.
+3. If `<INSTALL_DIR>/current` already points to that build: log `Up to date` and stop. This is what happens on almost every run.
+4. Download the tarball, verify the SHA-256, unpack it in a temporary folder.
+5. Move it to `<INSTALL_DIR>/<build>`.
+6. Switch `current` atomically (`ln -sfn` to a temporary name, then `mv -T`).
+7. Restart each service in `RESTART_SERVICES`. Only now, and only because a new build was installed.
+8. Remove old builds, keeping the newest `KEEP_VERSIONS`.
+
+A `flock` prevents two runs from overlapping. Running Java processes keep using the old build until they are restarted, which is why step 7 exists.
+
+The query has two filters that are easy to forget: without `crac_supported=false` the first result can be a CRaC build, and without `lib_c_type=glibc` it can be a musl (Alpine) build.
 
 ## Before you install: check how Java runs today
 
@@ -112,6 +129,28 @@ JAVA_UPDATER_CONFIG=~/.config/java-updater/java-updater.conf ~/bin/java-updater.
 4. Confirm with `ps -eo pid,user,args | grep '[j]ava'` that the process uses the new path.
 5. Fill in `RESTART_SERVICES` with the service name. From now on a new build means: symlink switch, then restart.
 6. Remove the old Java (apt, SDKMAN, manual) only after the app has run fine on the new path for a while.
+
+## Rollback
+
+Every build lives in its own folder, so going back means repointing one symlink and restarting the service:
+
+```bash
+ls <INSTALL_DIR>                                            # the builds that are kept
+ln -sfn <INSTALL_DIR>/<previous-build> <INSTALL_DIR>/current
+sudo systemctl restart <service>                            # or: supervisorctl restart <service>
+```
+
+The updater switches back to the newest build on its next run. To stay on the old one while you investigate, disable the timer (`systemctl disable --now java-updater.timer`) or comment out the cron line.
+
+## Check upfront: will the new Java start on an old OS?
+
+The Azul build is self-contained, but it still needs the C library (glibc) of the host. On a very old system (for example glibc 2.17 on CentOS 7) you can check this on any machine, without installing anything: download the tarball for that platform, extract it, and list the glibc symbol versions it references.
+
+```bash
+grep -a -o -r 'GLIBC_2\.[0-9]*' --include='*.so' --include=java . | sed 's/.*GLIBC_2\.//' | sort -n -u | tail -3
+```
+
+If the highest number is not above what `getconf GNU_LIBC_VERSION` reports on the server, the runtime will start. This does not test your application. Before you edit the service, also try `timeout 60 <INSTALL_DIR>/current/bin/java -jar app.jar`, but only if a second instance cannot do damage (a shared production database, for example).
 
 ## Configuration
 
